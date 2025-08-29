@@ -1,0 +1,292 @@
+import requests
+import pandas as pd
+import json
+import time
+from datetime import datetime
+import os
+
+class ComprehensiveProspectingModel:
+    def __init__(self, api_key):
+        self.api_key = api_key
+        self.all_companies = []
+        self.visited_place_ids = set()  # Avoid duplicates
+        
+    def get_coordinates(self, city):
+        """Get coordinates for a city"""
+        geocode_url = "https://maps.googleapis.com/maps/api/geocode/json"
+        geocode_params = {
+            'address': city,
+            'key': self.api_key
+        }
+        
+        response = requests.get(geocode_url, params=geocode_params)
+        data = response.json()
+        
+        if data['status'] == 'OK':
+            location = data['results'][0]['geometry']['location']
+            return location['lat'], location['lng']
+        else:
+            print(f"Could not get coordinates for {city}: {data['status']}")
+            return None, None
+    
+    def search_companies(self, city, keyword, radius=50000):
+        """Search for companies in a city with a specific keyword"""
+        lat, lng = self.get_coordinates(city)
+        if not lat or not lng:
+            return []
+        
+        places_url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
+        places_params = {
+            'location': f"{lat},{lng}",
+            'radius': radius,
+            'type': 'establishment',
+            'keyword': keyword,
+            'key': self.api_key
+        }
+        
+        try:
+            response = requests.get(places_url, params=places_params)
+            data = response.json()
+            
+            if data['status'] == 'OK':
+                companies = []
+                for place in data.get('results', []):
+                    # Avoid duplicates
+                    if place.get('place_id') not in self.visited_place_ids:
+                        self.visited_place_ids.add(place.get('place_id'))
+                        
+                        company_data = {
+                            'name': place.get('name'),
+                            'address': place.get('vicinity'),
+                            'city': city,
+                            'state': self.extract_state(place.get('vicinity', '')),
+                            'keyword_used': keyword,
+                            'types': ', '.join(place.get('types', [])),
+                            'rating': place.get('rating'),
+                            'user_ratings_total': place.get('user_ratings_total'),
+                            'place_id': place.get('place_id'),
+                            'price_level': place.get('price_level'),
+                            'business_status': place.get('business_status')
+                        }
+                        companies.append(company_data)
+                
+                return companies
+            else:
+                print(f"Error searching {city} with keyword '{keyword}': {data['status']}")
+                return []
+                
+        except Exception as e:
+            print(f"Error searching {city} with keyword '{keyword}': {e}")
+            return []
+    
+    def extract_state(self, address):
+        """Extract state from address"""
+        if not address:
+            return ""
+        
+        # Common state abbreviations
+        states = {
+            'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
+            'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
+            'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
+            'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
+            'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'
+        }
+        
+        words = address.upper().split()
+        for word in words:
+            if word in states:
+                return word
+        return ""
+    
+    def get_comprehensive_results(self):
+        """Get companies from multiple cities and keywords"""
+        
+        # Major US cities
+        cities = [
+            "New York, NY", "Los Angeles, CA", "Chicago, IL", "Houston, TX", "Phoenix, AZ",
+            "Philadelphia, PA", "San Antonio, TX", "San Diego, CA", "Dallas, TX", "San Jose, CA",
+            "Austin, TX", "Jacksonville, FL", "Fort Worth, TX", "Columbus, OH", "Charlotte, NC",
+            "San Francisco, CA", "Indianapolis, IN", "Seattle, WA", "Denver, CO", "Boston, MA",
+            "Nashville, TN", "Detroit, MI", "Portland, OR", "Memphis, TN", "Oklahoma City, OK",
+            "Las Vegas, NV", "Louisville, KY", "Baltimore, MD", "Milwaukee, WI", "Albuquerque, NM"
+        ]
+        
+        # Comprehensive keyword list based on your ICP
+        keywords = [
+            # Business size indicators
+            'small business', 'startup', 'SMB', 'small company', 'local business',
+            'family business', 'independent business', 'boutique', 'specialized',
+            
+            # Industry-specific (based on your ICP)
+            'medical device', 'manufacturing', 'defense contractor', 'military contractor',
+            'biotechnology', 'healthcare technology', 'aerospace', 'consulting services',
+            'professional services', 'engineering services', 'technical services',
+            
+            # Employee size indicators
+            'boutique consulting', 'specialized consulting', 'expert services',
+            'niche services', 'specialist', 'consultant', 'advisory services',
+            
+            # Additional business types
+            'software development', 'IT services', 'business services',
+            'management consulting', 'strategy consulting', 'operations consulting'
+        ]
+        
+        total_searches = len(cities) * len(keywords)
+        current_search = 0
+        
+        print(f"Starting comprehensive search across {len(cities)} cities and {len(keywords)} keywords")
+        print(f"Total searches to perform: {total_searches}")
+        
+        for city in cities:
+            for keyword in keywords:
+                current_search += 1
+                print(f"\nProgress: {current_search}/{total_searches}")
+                print(f"Searching: {city} - '{keyword}'")
+                
+                companies = self.search_companies(city, keyword)
+                self.all_companies.extend(companies)
+                
+                print(f"Found {len(companies)} new companies (Total: {len(self.all_companies)})")
+                
+                # Be respectful to the API - add delay
+                time.sleep(0.5)
+                
+                # Stop if we have enough companies
+                if len(self.all_companies) >= 1000:
+                    print(f"\nReached target of 1000+ companies!")
+                    break
+            
+            if len(self.all_companies) >= 1000:
+                break
+        
+        return self.all_companies
+    
+    def filter_by_icp_criteria(self, companies):
+        """Filter companies based on your ICP criteria"""
+        filtered_companies = []
+        
+        for company in companies:
+            # Filter criteria based on your ICP
+            score = 0
+            
+            # Location filter (US only)
+            if company.get('state') in ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
+                                       'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
+                                       'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
+                                       'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
+                                       'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY']:
+                score += 1
+            
+            # Rating filter (quality indicator) - FIXED: Handle None values
+            rating = company.get('rating')
+            if rating is not None:  # Check if rating exists
+                if rating >= 3.5:
+                    score += 1
+                elif rating >= 3.0:
+                    score += 0.5
+            
+            # Business type indicators (small business keywords)
+            business_types = company.get('types', '').lower()
+            if any(keyword in business_types for keyword in ['establishment', 'business']):
+                score += 1
+            
+            # Keyword match (higher score for industry-specific keywords)
+            keyword_used = company.get('keyword_used', '').lower()
+            if any(industry in keyword_used for industry in ['medical', 'manufacturing', 'defense', 'consulting']):
+                score += 2
+            elif any(size in keyword_used for size in ['small', 'startup', 'boutique', 'specialized']):
+                score += 1
+            
+            # Only include companies that meet minimum criteria
+            if score >= 2:
+                company['icp_score'] = score
+                filtered_companies.append(company)
+        
+        return filtered_companies
+    
+    def save_results(self, companies, filename_prefix="prospecting_results"):
+        """Save results to CSV with timestamp in the current environment folder"""
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        
+        if companies:
+            df = pd.DataFrame(companies)
+            
+            # Sort by ICP score (highest first)
+            if 'icp_score' in df.columns:
+                df = df.sort_values('icp_score', ascending=False)
+            
+            # Get the current working directory (your environment folder)
+            current_dir = os.getcwd()
+            
+            # Save to CSV in the current directory
+            csv_file = os.path.join(current_dir, f"{filename_prefix}_{timestamp}.csv")
+            df.to_csv(csv_file, index=False)
+            
+            print(f"\nResults saved to: {csv_file}")
+            print(f"Current working directory: {current_dir}")
+            print(f"Total companies found: {len(companies)}")
+            print(f"Sample data:\n{df.head()}")
+            
+            # Summary statistics
+            print(f"\n=== Summary Statistics ===")
+            print(f"Companies by state:")
+            print(df['state'].value_counts().head(10))
+            
+            print(f"\nTop keywords that found companies:")
+            print(df['keyword_used'].value_counts().head(10))
+            
+            if 'rating' in df.columns:
+                print(f"\nAverage rating: {df['rating'].mean():.2f}")
+            
+            return csv_file
+        else:
+            print("No companies to save")
+            return None
+
+def main():
+    """Run the comprehensive prospecting model"""
+    api_key = 'Insert_API_Key_Here'
+    
+    print("=== Comprehensive Prospecting Model ===")
+    print("Target: 1000+ companies matching ICP criteria")
+    print("ICP Criteria: US-based, small businesses, medical/manufacturing/consulting focus")
+    
+    # Initialize the model
+    model = ComprehensiveProspectingModel(api_key)
+    
+    # Get comprehensive results
+    print("\n1. Collecting companies from multiple sources...")
+    all_companies = model.get_comprehensive_results()
+    
+    print(f"\n2. Found {len(all_companies)} total companies")
+    
+    # Fix rating comparison issue
+    print("Fixing rating comparison issue...")
+    for company in model.all_companies:
+        if company.get('rating') is None:
+            company['rating'] = 0  # Set None ratings to 0
+
+    # Filter by ICP criteria
+    print("\n3. Filtering by ICP criteria...")
+    filtered_companies = model.filter_by_icp_criteria(model.all_companies)
+    
+    print(f"4. {len(filtered_companies)} companies match ICP criteria")
+    
+    # Save results
+    print("\n5. Saving results...")
+    csv_file = model.save_results(filtered_companies)
+    
+    print(f"\n=== COMPLETE ===")
+    print(f"Final results saved to: {csv_file}")
+    print(f"Companies matching ICP: {len(filtered_companies)}")
+    
+    if csv_file:
+        print("\nNext steps:")
+        print("1. Review the CSV file for data quality")
+        print("2. Analyze which keywords/cities work best")
+        print("3. Refine filters based on results")
+        print("4. Scale up for production use")
+
+if __name__ == "__main__":
+    main()
